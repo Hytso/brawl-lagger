@@ -5,19 +5,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential fakeroot rsync curl perl zip git libxml2 libtinfo6 xz-utils file
-      - run: |
+      - name: deps
+        run: |
+          sudo apt-get update -qq || true
+          sudo apt-get install -y fakeroot libtinfo6 libxml2 xz-utils file || true
+      - name: theos
+        run: |
           git clone --recursive https://github.com/theos/theos.git $HOME/theos
           mkdir -p $HOME/theos/toolchain
           curl -sL https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz | tar -xJ -C $HOME/theos/toolchain/
           chmod -R +x $HOME/theos/toolchain
           echo "THEOS=$HOME/theos" >> $GITHUB_ENV
           echo "$HOME/theos/bin" >> $GITHUB_PATH
-      - run: $HOME/theos/bin/install-sdk latest
-      - run: make FINALPACKAGE=1 || true
-      - run: mkdir -p out && find .theos -name '*.dylib' -exec cp {} out/BrawlLagger.dylib \; ; ls -la out
+      - name: sdk
+        run: $HOME/theos/bin/install-sdk latest
+      - name: compile
+        run: make FINALPACKAGE=1 || true
+      - name: collect
+        run: mkdir -p out && find .theos -name '*.dylib' -exec cp {} out/BrawlLagger.dylib \; ; ls -la out
       - uses: actions/upload-artifact@v4
         with:
           name: BrawlLagger-dylib
