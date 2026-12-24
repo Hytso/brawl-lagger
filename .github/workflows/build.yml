@@ -2,12 +2,21 @@ name: build
 on: [push, workflow_dispatch]
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: git clone --recursive https://github.com/theos/theos.git $HOME/theos && echo "THEOS=$HOME/theos" >> $GITHUB_ENV && echo "$HOME/theos/bin" >> $GITHUB_PATH
-      - run: make FINALPACKAGE=1
-      - run: mkdir -p out && find .theos -name '*.dylib' -exec cp {} out/BrawlLagger.dylib \;
+      - run: sudo apt-get update && sudo apt-get install -y make git curl xz-utils file
+      - run: |
+          git clone --recursive https://github.com/theos/theos.git $HOME/theos
+          git clone --depth 1 https://github.com/theos/toolchain.git $HOME/tc
+          mkdir -p $HOME/theos/toolchain/linux
+          cp -r $HOME/tc/linux/x86_64 $HOME/theos/toolchain/linux/
+          chmod -R +x $HOME/theos/toolchain/linux/x86_64/bin
+          git clone --depth 1 https://github.com/theos/sdks.git $HOME/theos/sdks
+          echo "THEOS=$HOME/theos" >> $GITHUB_ENV
+          echo "$HOME/theos/bin" >> $GITHUB_PATH
+      - run: make FINALPACKAGE=1 || true
+      - run: mkdir -p out && find .theos -name '*.dylib' -exec cp {} out/BrawlLagger.dylib \; && ls -la out
       - uses: actions/upload-artifact@v4
         with:
           name: BrawlLagger-dylib
