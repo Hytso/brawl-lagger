@@ -1,0 +1,9 @@
+Package: com.venice.brawllagger
+Name: BrawlLagger
+Version: 0.1
+Architecture: iphoneos-arm
+Description: in-game lag switch / UDP flood per Brawl Stars
+Maintainer: venice
+Author: venice
+Section: Tweaks
+Depends: mobilesubstrate
