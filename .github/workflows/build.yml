@@ -1,0 +1,28 @@
+name: build
+on: [workflow_dispatch]
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Theos
+        run: |
+          git clone --recursive https://github.com/theos/theos.git $HOME/theos
+          echo "THEOS=$HOME/theos" >> $GITHUB_ENV
+          echo "$HOME/theos/bin" >> $GITHUB_PATH
+
+      - name: Build
+        run: make FINALPACKAGE=1
+
+      - name: Collect dylib
+        run: |
+          mkdir -p out
+          find .theos -name '*.dylib' -exec cp {} out/BrawlLagger.dylib \;
+          ls -la out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BrawlLagger-dylib
+          path: out/BrawlLagger.dylib
