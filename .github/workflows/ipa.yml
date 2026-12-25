@@ -7,9 +7,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: deps
         run: |
-          sudo apt-get update -qq || true
-          sudo apt-get install -y fakeroot libtinfo6 libxml2 xz-utils file zip python3-pip
-          pip3 install --quiet --break-system-packages lief
+          python3 -m pip install --quiet --break-system-packages lief || python3 -m pip install --quiet --user lief || true
+          python3 -c "import lief; print('lief ok')"
       - name: theos
         run: |
           git clone --recursive https://github.com/theos/theos.git $HOME/theos
