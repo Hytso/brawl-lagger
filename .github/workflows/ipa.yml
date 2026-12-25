@@ -5,11 +5,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: tools
+      - name: deps
         run: |
-          git clone --depth 1 https://github.com/tyilo/insert_dylib.git
-          clang -o ins "$(find insert_dylib -name 'main.c' | head -1)" || gcc -o ins "$(find insert_dylib -name 'main.c' | head -1)"
-          ls -la ins
+          python3 -m pip install --quiet --break-system-packages lief || python3 -m pip install --quiet --user lief || true
+          python3 -c "import lief; print('lief ok')"
       - name: theos
         run: |
           git clone --recursive https://github.com/theos/theos.git $HOME/theos
@@ -43,7 +42,7 @@ jobs:
           echo "app=$APP"
           echo "exe=$EXE"
           cp ../BrawlLagger.dylib "$APP/BrawlLagger.dylib"
-          ../ins --inplace --strip-codesig '@executable_path/BrawlLagger.dylib' "$EXE"
+          python3 -c "import sys,lief; b=lief.MachO.parse(sys.argv[1]).at(0); b.add_library('@executable_path/BrawlLagger.dylib'); b.write(sys.argv[1]); print('injected')" "$EXE"
           "$HOME/theos/toolchain/linux/iphone/bin/ldid" -S "$EXE" || true
           cd x && zip -qry ../final.ipa Payload
           ls -la ../final.ipa
