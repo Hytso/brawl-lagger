@@ -8,4 +8,4 @@ BrawlLagger_FILES = Lagger.m
 BrawlLagger_CFLAGS = -fobjc-arc
 BrawlLagger_FRAMEWORKS = UIKit Foundation
 
-include $(THEOS)/makefiles/common.mk
+include $(THEOS_MAKE_PATH)/library.mk
