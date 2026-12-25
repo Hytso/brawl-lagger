@@ -1,0 +1,53 @@
+name: ipa
+on: [workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: deps
+        run: |
+          sudo apt-get update -qq || true
+          sudo apt-get install -y fakeroot libtinfo6 libxml2 xz-utils file zip python3-pip
+          pip3 install --quiet lief
+      - name: theos
+        run: |
+          git clone --recursive https://github.com/theos/theos.git $HOME/theos
+          mkdir -p $HOME/theos/toolchain
+          curl -sL https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz | tar -xJ -C $HOME/theos/toolchain/
+          chmod -R +x $HOME/theos/toolchain
+          echo "THEOS=$HOME/theos" >> $GITHUB_ENV
+          echo "$HOME/theos/bin" >> $GITHUB_PATH
+      - name: sdk
+        run: $HOME/theos/bin/install-sdk latest || true
+      - name: dylib
+        run: |
+          make FINALPACKAGE=1 > /tmp/b.log 2>&1 || true
+          tail -n 20 /tmp/b.log | while IFS= read -r l; do echo "::warning title=log::$l"; done
+          find .theos -name '*.dylib' -exec cp {} BrawlLagger.dylib \;
+          ls -la BrawlLagger.dylib
+      - name: get ipa
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p work
+          gh release download -R "${{ github.repository }}" -p "*.ipa" -D work --clobber
+          mv work/*.ipa work/base.zip
+          ls -la work
+      - name: inject
+        run: |
+          cd work
+          unzip -q base.zip -d x
+          APP=$(ls -d x/Payload/*.app | head -1)
+          EXE=$(find "$APP" -maxdepth 1 -type f -exec file {} \; | grep -i 'mach-o' | head -1 | cut -d: -f1)
+          echo "app=$APP"
+          echo "exe=$EXE"
+          cp ../BrawlLagger.dylib "$APP/BrawlLagger.dylib"
+          python3 -c "import sys,lief; b=lief.MachO.parse(sys.argv[1]).at(0); b.add_library('@executable_path/BrawlLagger.dylib'); b.write(sys.argv[1]); print('injected')" "$EXE"
+          ldid -S "$EXE" || true
+          cd x && zip -qry ../final.ipa Payload
+          ls -la ../final.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BrawlStars-lagger
+          path: work/final.ipa
