@@ -3,9 +3,9 @@ ARCHS := arm64
 
 include $(THEOS)/makefiles/common.mk
 
-TWEAK_NAME = BrawlLagger
-BrawlLagger_FILES = Lagger.xm
+LIBRARY_NAME = BrawlLagger
+BrawlLagger_FILES = Lagger.m fishhook.c
 BrawlLagger_CFLAGS = -fobjc-arc
 BrawlLagger_FRAMEWORKS = UIKit Foundation
 
-include $(THEOS_MAKE_PATH)/tweak.mk
+include $(THEOS_MAKE_PATH)/library.mk
