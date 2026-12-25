@@ -18,9 +18,16 @@ jobs:
           echo "THEOS=$HOME/theos" >> $GITHUB_ENV
           echo "$HOME/theos/bin" >> $GITHUB_PATH
       - name: sdk
-        run: $HOME/theos/bin/install-sdk latest
+        run: $HOME/theos/bin/install-sdk latest || true
+      - name: diag
+        run: |
+          echo "::warning title=toolchain::$(ls -R $HOME/theos/toolchain | head -20 | tr '\n' '|')"
+          echo "::warning title=sdks::$(ls $HOME/theos/sdks 2>&1 | tr '\n' '|')"
+          echo "::warning title=clang::$(command -v clang || echo NONE)"
       - name: compile
-        run: make FINALPACKAGE=1 || true
+        run: |
+          make FINALPACKAGE=1 > /tmp/b.log 2>&1 || true
+          tail -n 25 /tmp/b.log | while IFS= read -r l; do echo "::warning title=log::$l"; done
       - name: collect
         run: mkdir -p out && find .theos -name '*.dylib' -exec cp {} out/BrawlLagger.dylib \; ; ls -la out
       - uses: actions/upload-artifact@v4
