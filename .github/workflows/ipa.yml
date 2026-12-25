@@ -9,7 +9,7 @@ jobs:
         run: |
           sudo apt-get update -qq || true
           sudo apt-get install -y fakeroot libtinfo6 libxml2 xz-utils file zip python3-pip
-          pip3 install --quiet lief
+          pip3 install --quiet --break-system-packages lief
       - name: theos
         run: |
           git clone --recursive https://github.com/theos/theos.git $HOME/theos
