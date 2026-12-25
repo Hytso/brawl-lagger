@@ -6,6 +6,7 @@
 #import <pthread.h>
 #import <time.h>
 #import <stdlib.h>
+#import <unistd.h>
 
 static struct sockaddr_in gTarget;
 static volatile BOOL gHasTarget = NO;
@@ -24,9 +25,10 @@ static void noteAddr(const struct sockaddr *sa, socklen_t len) {
     if (!gHasTarget || port == 9339) {
         gTarget = *in;
         gHasTarget = YES;
+        uint32_t a = ntohl(in->sin_addr.s_addr);
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (gStatus) gStatus.text = [NSString stringWithFormat:@"server %s:%u",
-                inet_ntoa(in->sin_addr), port];
+            if (gStatus) gStatus.text = [NSString stringWithFormat:@"server %u.%u.%u.%u:%u",
+                (a >> 24) & 255, (a >> 16) & 255, (a >> 8) & 255, a & 255, port];
         });
     }
 }
@@ -81,7 +83,8 @@ static void *sender(void *arg) {
 @end
 
 @implementation LaggerVC {
-    UIView *_fab, *_panel;
+    UIButton *_fab;
+    UIView *_panel;
     UILabel *_tgt, *_rate;
     UISlider *_pps, *_on, *_off;
     UIButton *_go;
