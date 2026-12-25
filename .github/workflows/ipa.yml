@@ -2,29 +2,27 @@ name: ipa
 on: [workflow_dispatch]
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
-      - name: deps
+      - name: tools
         run: |
-          python3 -m pip install --quiet --break-system-packages lief || python3 -m pip install --quiet --user lief || true
-          python3 -c "import lief; print('lief ok')"
+          git clone --depth 1 https://github.com/tyilo/insert_dylib.git
+          clang -o ins "$(find insert_dylib -name 'main.c' | head -1)"
+          ls -la ins
       - name: theos
         run: |
           git clone --recursive https://github.com/theos/theos.git $HOME/theos
-          mkdir -p $HOME/theos/toolchain
-          curl -sL https://github.com/L1ghtmann/llvm-project/releases/latest/download/iOSToolchain-x86_64.tar.xz | tar -xJ -C $HOME/theos/toolchain/
-          chmod -R +x $HOME/theos/toolchain
           echo "THEOS=$HOME/theos" >> $GITHUB_ENV
           echo "$HOME/theos/bin" >> $GITHUB_PATH
-      - name: sdk
-        run: $HOME/theos/bin/install-sdk latest || true
       - name: dylib
         run: |
           make FINALPACKAGE=1 > /tmp/b.log 2>&1 || true
           tail -n 20 /tmp/b.log | while IFS= read -r l; do echo "::warning title=log::$l"; done
           find .theos -name '*.dylib' -exec cp {} BrawlLagger.dylib \;
           ls -la BrawlLagger.dylib
+          codesign --force --sign - BrawlLagger.dylib
+          codesign -dv BrawlLagger.dylib 2>&1 | head -3
       - name: get ipa
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -42,8 +40,8 @@ jobs:
           echo "app=$APP"
           echo "exe=$EXE"
           cp ../BrawlLagger.dylib "$APP/BrawlLagger.dylib"
-          python3 -c "import sys,lief; b=lief.MachO.parse(sys.argv[1]).at(0); b.add_library('@executable_path/BrawlLagger.dylib'); b.write(sys.argv[1]); print('injected')" "$EXE"
-          ldid -S "$EXE" || true
+          ../ins --inplace --strip-codesig '@executable_path/BrawlLagger.dylib' "$EXE"
+          codesign --force --sign - "$EXE"
           cd x && zip -qry ../final.ipa Payload
           ls -la ../final.ipa
       - uses: actions/upload-artifact@v4
