@@ -246,11 +246,11 @@ public class OverlayService extends VpnService {
                 nt.ourSeq = rnd.nextInt(100000) + 1000;
                 nt.theirSeq = seq + 1;
                 tcps.put(k, nt);
-                write(mk(6, dipb, dport, VPN_B, sport, 0x12, nt.ourSeq, nt.theirSeq, 0, null, 0, 0));
+                write(mk(6, dipb, dport, VPN_B, sport, 0x12, nt.ourSeq, nt.theirSeq, null, 0, 0));
                 nt.ourSeq++;
                 new Thread(() -> tcpRead(k, nt, dipb, dport, sport)).start();
             } catch (Exception e) {
-                write(mk(6, dipb, dport, VPN_B, sport, 0x14, seq, 0, 0, null, 0, 0));
+                write(mk(6, dipb, dport, VPN_B, sport, 0x14, seq, 0, null, 0, 0));
             }
             return;
         }
@@ -263,7 +263,7 @@ public class OverlayService extends VpnService {
         if (dlen > 0) {
             try { t.out.write(buf, doff, dlen); } catch (Exception e) {}
             t.theirSeq = seq + dlen;
-            write(mk(6, dipb, dport, VPN_B, sport, 0x10, t.ourSeq, t.theirSeq, 0, null, 0, 0));
+            write(mk(6, dipb, dport, VPN_B, sport, 0x10, t.ourSeq, t.theirSeq, null, 0, 0));
         }
     }
 
@@ -274,13 +274,13 @@ public class OverlayService extends VpnService {
             while (running) {
                 int r = in.read(rb);
                 if (r < 0) break;
-                write(mk(6, dipb, dport, VPN_B, sport, 0x18, t.ourSeq, t.theirSeq, r, rb, 0, r));
+                write(mk(6, dipb, dport, VPN_B, sport, 0x18, t.ourSeq, t.theirSeq, rb, 0, r));
                 t.ourSeq += r;
             }
         } catch (Exception e) {}
         tcps.remove(k);
         try { t.s.close(); } catch (Exception e) {}
-        write(mk(6, dipb, dport, VPN_B, sport, 0x11, t.ourSeq, t.theirSeq, 0, null, 0, 0));
+        write(mk(6, dipb, dport, VPN_B, sport, 0x11, t.ourSeq, t.theirSeq, null, 0, 0));
     }
 
     // ---------------- BERSAGLIO ----------------
@@ -300,9 +300,9 @@ public class OverlayService extends VpnService {
             if (best != null && bc >= 2) {
                 if (!best.equals(tKey)) {
                     tKey = best;
-                    String[] p = best.split(":");
-                    tIp = ip2b(p[0]);
-                    tPort = Integer.parseInt(p[1]);
+                    String[] pr = best.split(":");
+                    tIp = ip2b(pr[0]);
+                    tPort = Integer.parseInt(pr[1]);
                     gamePort = 0;
                     realPkt = null;
                 }
@@ -511,7 +511,7 @@ public class OverlayService extends VpnService {
     }
 
     private byte[] mk(int proto, byte[] sIp, int sp, byte[] dIp, int dp, int flags, int seq, int ack,
-                      int dlen, byte[] data, int off, int len) {
+                      byte[] data, int off, int len) {
         int seg = (proto == 17 ? 8 : 20) + len;
         byte[] p = new byte[20 + seg];
         p[0] = 0x45;
@@ -601,17 +601,17 @@ public class OverlayService extends VpnService {
     }
 
     private static byte[] ip2b(String s) {
-        String[] p = s.split("\\.");
-        return new byte[]{(byte) Integer.parseInt(p[0]), (byte) Integer.parseInt(p[1]),
-                (byte) Integer.parseInt(p[2]), (byte) Integer.parseInt(p[3])};
+        String[] pr = s.split("\\.");
+        return new byte[]{(byte) Integer.parseInt(pr[0]), (byte) Integer.parseInt(pr[1]),
+                (byte) Integer.parseInt(pr[2]), (byte) Integer.parseInt(pr[3])};
     }
 
     private static boolean publicIp(String s) {
         if (s.startsWith("10.") || s.startsWith("127.") || s.startsWith("192.168.")) return false;
         if (s.startsWith("172.")) {
-            String[] p = s.split("\\.");
-            if (p.length > 1) {
-                int o = Integer.parseInt(p[1]);
+            String[] pr = s.split("\\.");
+            if (pr.length > 1) {
+                int o = Integer.parseInt(pr[1]);
                 if (o >= 16 && o <= 31) return false;
             }
         }
