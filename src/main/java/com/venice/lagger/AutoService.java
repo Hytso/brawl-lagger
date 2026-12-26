@@ -15,6 +15,7 @@ public class AutoService extends AccessibilityService {
     private final Handler main = new Handler(Looper.getMainLooper());
     private Thread worker;
     private volatile boolean run = true;
+    private volatile boolean dir = false;
 
     @Override protected void onServiceConnected() {
         inst = this;
@@ -25,21 +26,24 @@ public class AutoService extends AccessibilityService {
         }
     }
 
+    private void sleep(long ms) {
+        try { Thread.sleep(ms); } catch (Exception e) { }
+    }
+
     private void loop() {
-        int side = 0;
-        long lastAim = 0;
+        long lastSuper = 0;
         while (run) {
-            try { Thread.sleep(40); } catch (Exception e) { break; }
-            long now = System.currentTimeMillis();
-            if (aim && now - lastAim > 230) {
-                lastAim = now;
-                tap(0.86f, 0.80f);
-            }
-            if (dodge) {
-                side = 1 - side;
-                if (side == 0) swipe(-0.09f);
-                else swipe(0.09f);
-                try { Thread.sleep(220); } catch (Exception e) { break; }
+            boolean d = dodge;
+            boolean a = aim;
+            if (!d && !a) { sleep(40); continue; }
+            if (d) {
+                boolean sup = a && System.currentTimeMillis() - lastSuper > 7000L;
+                if (sup) lastSuper = System.currentTimeMillis();
+                combo(a, sup);
+                sleep(2640);
+            } else {
+                tap();
+                sleep(150);
             }
         }
     }
@@ -54,30 +58,43 @@ public class AutoService extends AccessibilityService {
         return d.heightPixels;
     }
 
-    private void tap(float fx, float fy) {
-        Path p = new Path();
-        p.moveTo(w() * fx, h() * fy);
-        GestureDescription.StrokeDescription s = new GestureDescription.StrokeDescription(p, 0, 50);
-        final GestureDescription g = new GestureDescription.Builder().addStroke(s).build();
+    private void send(GestureDescription g) {
         main.post(new Runnable() { public void run() {
             try { dispatchGesture(g, null, null); } catch (Exception e) { }
         } });
     }
 
-    private void swipe(float dx) {
-        float cx = w() * 0.16f;
-        float cy = h() * 0.82f;
-        float r = w() * Math.abs(dx);
-        float ex = cx - r;
-        if (dx > 0) ex = cx + r;
+    private void tap() {
         Path p = new Path();
-        p.moveTo(cx, cy);
-        p.lineTo(ex, cy);
-        GestureDescription.StrokeDescription s = new GestureDescription.StrokeDescription(p, 0, 170);
-        final GestureDescription g = new GestureDescription.Builder().addStroke(s).build();
-        main.post(new Runnable() { public void run() {
-            try { dispatchGesture(g, null, null); } catch (Exception e) { }
-        } });
+        p.moveTo(w() - 165f, h() - 190f);
+        GestureDescription.StrokeDescription s = new GestureDescription.StrokeDescription(p, 0, 45);
+        send(new GestureDescription.Builder().addStroke(s).build());
+    }
+
+    private void combo(boolean withAim, boolean superShot) {
+        GestureDescription.Builder b = new GestureDescription.Builder();
+
+        Path circle = new Path();
+        circle.addCircle(195f, h() - 195f, 95f, dir ? Path.Direction.CW : Path.Direction.CCW);
+        dir = !dir;
+        b.addStroke(new GestureDescription.StrokeDescription(circle, 0, 2600));
+
+        if (withAim) {
+            long t = 120;
+            while (t < 2450) {
+                Path p = new Path();
+                p.moveTo(w() - 165f, h() - 190f);
+                b.addStroke(new GestureDescription.StrokeDescription(p, t, 45));
+                t += 170;
+            }
+            if (superShot) {
+                Path s = new Path();
+                s.moveTo(w() - 150f, h() - 395f);
+                b.addStroke(new GestureDescription.StrokeDescription(s, 320, 45));
+            }
+        }
+
+        send(b.build());
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent e) { }
