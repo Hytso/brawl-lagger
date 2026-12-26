@@ -30,6 +30,7 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketAddress;
 import java.util.ArrayDeque;
 import java.util.Arrays;
 import java.util.Map;
@@ -545,7 +546,7 @@ public class OverlayService extends VpnService {
         while (running) {
             DatagramSocket ds = null;
             try {
-                ds = new DatagramSocket(null);
+                ds = new DatagramSocket((SocketAddress) null);
                 ds.setReuseAddress(true);
                 protect(ds);
                 Peer p = cur;
