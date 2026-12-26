@@ -4,7 +4,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
     <uses-permission android:name="android.permission.INTERNET"/>
-    <application android:label="BrawlLagger" android:icon="@android:drawable/sym_def_app_icon">
+    <application android:label="HytsoLagger" android:icon="@android:drawable/sym_def_app_icon">
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
