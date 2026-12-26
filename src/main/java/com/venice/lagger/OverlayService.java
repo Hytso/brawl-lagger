@@ -42,6 +42,7 @@ public class OverlayService extends VpnService {
     private volatile boolean running = false;
     private volatile boolean up = false;
     private volatile long lastSeen = 0;
+    private volatile int seen = 0;
     private String ip;
     private int port;
     private int level = 0;
@@ -80,6 +81,7 @@ public class OverlayService extends VpnService {
             b.addDnsServer("1.1.1.1");
             b.addDnsServer("8.8.8.8");
             b.setMtu(1500);
+            b.setBlocking(true);
             tun = b.establish();
             if (tun == null) { label("VPN KO"); return; }
             FileInputStream in = new FileInputStream(tun.getFileDescriptor());
@@ -98,6 +100,7 @@ public class OverlayService extends VpnService {
             if (len < 28) continue;
             if (((buf[0] >> 4) & 0xF) != 4) continue;
             int ihl = (buf[0] & 0xF) * 4;
+            if (++seen % 10 == 0) label("PKT " + seen);
             int proto = buf[9];
             if (proto == 17) udp(buf, len, ihl);
             else if (proto == 6) tcp(buf, len, ihl);
