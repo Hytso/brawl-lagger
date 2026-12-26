@@ -19,9 +19,12 @@ import android.widget.TextView;
 
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -30,6 +33,7 @@ public class OverlayService extends VpnService {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Object wlock = new Object();
     private final Map<String, DatagramSocket> socks = new ConcurrentHashMap<>();
+    private final Map<String, Flow> flows = new ConcurrentHashMap<>();
     private WindowManager wm;
     private TextView fab;
     private WindowManager.LayoutParams lp;
@@ -45,6 +49,12 @@ public class OverlayService extends VpnService {
     private static final int[] PPS = {1000, 2500, 5000};
     private static final int ON_MS = 250;
     private static final int OFF_MS = 750;
+
+    static class Flow {
+        Socket s;
+        long seq;
+        long ack;
+    }
 
     @Override public int onStartCommand(Intent i, int f, int s) {
         NotificationManager nm = getSystemService(NotificationManager.class);
@@ -68,6 +78,7 @@ public class OverlayService extends VpnService {
             b.addAddress("10.8.0.2", 32);
             b.addRoute("0.0.0.0", 0);
             b.addDnsServer("1.1.1.1");
+            b.addDnsServer("8.8.8.8");
             b.setMtu(1500);
             tun = b.establish();
             if (tun == null) { label("VPN KO"); return; }
@@ -87,36 +98,39 @@ public class OverlayService extends VpnService {
             if (len < 28) continue;
             if (((buf[0] >> 4) & 0xF) != 4) continue;
             int ihl = (buf[0] & 0xF) * 4;
-            if (buf[9] != 17 || len < ihl + 8) continue;
-            int sp = u16(buf, ihl);
-            int dp = u16(buf, ihl + 2);
-            if (dp == 53 || dp == 0) continue;
-            String sip = ip4(buf, 12);
-            String dip = ip4(buf, 16);
-            int pl = len - ihl - 8;
-            if (pl <= 0) continue;
-            ip = dip;
-            port = dp;
-            lastSeen = System.currentTimeMillis();
-            byte[] data = Arrays.copyOfRange(buf, ihl + 8, len);
-            String key = dip + ":" + dp;
-            DatagramSocket ds = socks.get(key);
-            if (ds == null) {
-                try {
-                    DatagramSocket n = new DatagramSocket();
-                    protect(n);
-                    socks.put(key, n);
-                    ds = n;
-                    final DatagramSocket fs = n;
-                    final String a = sip, b2 = dip;
-                    final int c = sp, d = dp;
-                    new Thread(() -> reader(fs, a, c, b2, d)).start();
-                } catch (Exception e) { continue; }
-            }
-            try {
-                ds.send(new DatagramPacket(data, data.length, InetAddress.getByName(dip), dp));
-            } catch (Exception e) { }
+            int proto = buf[9];
+            if (proto == 17) udp(buf, len, ihl);
+            else if (proto == 6) tcp(buf, len, ihl);
         }
+    }
+
+    private void udp(byte[] b, int len, int ihl) {
+        if (len < ihl + 8) return;
+        int sp = u16(b, ihl);
+        int dp = u16(b, ihl + 2);
+        String sip = ip4(b, 12);
+        String dip = ip4(b, 16);
+        int pl = len - ihl - 8;
+        if (pl <= 0) return;
+        if (dp != 53) { ip = dip; port = dp; lastSeen = System.currentTimeMillis(); }
+        byte[] data = Arrays.copyOfRange(b, ihl + 8, len);
+        String key = dip + ":" + dp;
+        DatagramSocket ds = socks.get(key);
+        if (ds == null) {
+            try {
+                DatagramSocket n = new DatagramSocket();
+                protect(n);
+                socks.put(key, n);
+                ds = n;
+                final DatagramSocket fs = n;
+                final String a = sip, c = dip;
+                final int p1 = sp, p2 = dp;
+                new Thread(() -> reader(fs, a, p1, c, p2)).start();
+            } catch (Exception e) { return; }
+        }
+        try {
+            ds.send(new DatagramPacket(data, data.length, InetAddress.getByName(dip), dp));
+        } catch (Exception e) { }
     }
 
     private void reader(DatagramSocket ds, String gip, int gp, String sip, int sp) {
@@ -124,11 +138,100 @@ public class OverlayService extends VpnService {
         DatagramPacket p = new DatagramPacket(r, r.length);
         while (up) {
             try { ds.receive(p); } catch (Exception e) { return; }
-            reply(sip, sp, gip, gp, Arrays.copyOf(r, p.getLength()));
+            udpReply(sip, sp, gip, gp, Arrays.copyOf(r, p.getLength()));
         }
     }
 
-    private void reply(String sip, int sp, String dip, int dp, byte[] data) {
+    private void tcp(byte[] b, int len, int ihl) {
+        if (len < ihl + 20) return;
+        int sp = u16(b, ihl);
+        int dp = u16(b, ihl + 2);
+        long cseq = u32(b, ihl + 4);
+        int flags = b[ihl + 13] & 0xFF;
+        int thl = ((b[ihl + 12] & 0xF0) >> 4) * 4;
+        String sip = ip4(b, 12);
+        String dip = ip4(b, 16);
+        int pl = len - ihl - thl;
+        String key = sip + ":" + sp + ">" + dip + ":" + dp;
+        Flow f = flows.get(key);
+
+        if ((flags & 0x02) != 0 && f == null) {
+            Flow nf = new Flow();
+            nf.seq = 100000L + (long) (Math.random() * 900000000L);
+            nf.ack = cseq + 1;
+            flows.put(key, nf);
+            final String a = sip, c = dip;
+            final int p1 = sp, p2 = dp;
+            new Thread(() -> {
+                try {
+                    Socket s = new Socket();
+                    protect(s);
+                    s.connect(new InetSocketAddress(c, p2), 6000);
+                    nf.s = s;
+                    writeTcp(c, p2, a, p1, nf.seq, nf.ack, 0x12, null);
+                    nf.seq++;
+                    InputStream is = s.getInputStream();
+                    byte[] r = new byte[16384];
+                    int n;
+                    while ((n = is.read(r)) > 0) {
+                        writeTcp(c, p2, a, p1, nf.seq, nf.ack, 0x18, Arrays.copyOf(r, n));
+                        nf.seq += n;
+                    }
+                    writeTcp(c, p2, a, p1, nf.seq, nf.ack, 0x11, null);
+                    flows.remove(key);
+                } catch (Exception e) {
+                    writeTcp(c, p2, a, p1, nf.seq, nf.ack, 0x14, null);
+                    flows.remove(key);
+                }
+            }).start();
+            return;
+        }
+        if (f == null) return;
+        if (pl > 0 && f.s != null) {
+            try { f.s.getOutputStream().write(b, ihl + thl, pl); } catch (Exception e) { }
+            f.ack = cseq + pl;
+            writeTcp(dip, dp, sip, sp, f.seq, f.ack, 0x10, null);
+        }
+        if ((flags & 0x01) != 0 && f.s != null) {
+            try { f.s.close(); } catch (Exception e) { }
+            flows.remove(key);
+        }
+    }
+
+    private void writeTcp(String sip, int sp, String dip, int dp, long seq, long ack, int flags, byte[] data) {
+        int dl = data == null ? 0 : data.length;
+        byte[] pkt = new byte[40 + dl];
+        pkt[0] = 0x45;
+        pkt[2] = (byte) ((pkt.length >> 8) & 0xFF);
+        pkt[3] = (byte) (pkt.length & 0xFF);
+        pkt[8] = 64;
+        pkt[9] = 6;
+        putIp(pkt, 12, sip);
+        putIp(pkt, 16, dip);
+        int ck = csum(pkt, 20);
+        pkt[10] = (byte) ((ck >> 8) & 0xFF);
+        pkt[11] = (byte) (ck & 0xFF);
+        int t = 20;
+        pkt[t] = (byte) ((sp >> 8) & 0xFF);
+        pkt[t + 1] = (byte) (sp & 0xFF);
+        pkt[t + 2] = (byte) ((dp >> 8) & 0xFF);
+        pkt[t + 3] = (byte) (dp & 0xFF);
+        putU32(pkt, t + 4, seq);
+        putU32(pkt, t + 8, ack);
+        pkt[t + 12] = (byte) 0x50;
+        pkt[t + 13] = (byte) flags;
+        pkt[t + 14] = (byte) 0xFF;
+        pkt[t + 15] = (byte) 0xFF;
+        if (dl > 0) System.arraycopy(data, 0, pkt, 40, dl);
+        int tc = tcpCsum(pkt, 20, 20 + dl);
+        pkt[t + 16] = (byte) ((tc >> 8) & 0xFF);
+        pkt[t + 17] = (byte) (tc & 0xFF);
+        synchronized (wlock) {
+            try { tout.write(pkt); } catch (Exception e) { }
+        }
+    }
+
+    private void udpReply(String sip, int sp, String dip, int dp, byte[] data) {
         byte[] pkt = new byte[28 + data.length];
         pkt[0] = 0x45;
         pkt[2] = (byte) ((pkt.length >> 8) & 0xFF);
@@ -155,6 +258,17 @@ public class OverlayService extends VpnService {
 
     private static int u16(byte[] b, int o) { return ((b[o] & 0xFF) << 8) | (b[o + 1] & 0xFF); }
 
+    private static long u32(byte[] b, int o) {
+        return ((long) (b[o] & 0xFF) << 24) | ((b[o + 1] & 0xFF) << 16) | ((b[o + 2] & 0xFF) << 8) | (b[o + 3] & 0xFF);
+    }
+
+    private static void putU32(byte[] b, int o, long v) {
+        b[o] = (byte) ((v >> 24) & 0xFF);
+        b[o + 1] = (byte) ((v >> 16) & 0xFF);
+        b[o + 2] = (byte) ((v >> 8) & 0xFF);
+        b[o + 3] = (byte) (v & 0xFF);
+    }
+
     private static String ip4(byte[] b, int o) {
         return (b[o] & 0xFF) + "." + (b[o + 1] & 0xFF) + "." + (b[o + 2] & 0xFF) + "." + (b[o + 3] & 0xFF);
     }
@@ -167,6 +281,20 @@ public class OverlayService extends VpnService {
     private static int csum(byte[] b, int len) {
         long sum = 0;
         for (int i = 0; i < len; i += 2) sum += u16(b, i);
+        while ((sum >> 16) != 0) sum = (sum & 0xFFFF) + (sum >> 16);
+        return (int) (~sum & 0xFFFF);
+    }
+
+    private static int tcpCsum(byte[] pkt, int off, int len) {
+        long sum = 0;
+        for (int i = 12; i < 20; i += 2) sum += u16(pkt, i);
+        sum += 6;
+        sum += len;
+        for (int i = off; i < off + len; i += 2) {
+            int hi = pkt[i] & 0xFF;
+            int lo = (i + 1 < off + len) ? (pkt[i + 1] & 0xFF) : 0;
+            sum += (hi << 8) | lo;
+        }
         while ((sum >> 16) != 0) sum = (sum & 0xFFFF) + (sum >> 16);
         return (int) (~sum & 0xFFFF);
     }
