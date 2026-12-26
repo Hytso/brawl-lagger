@@ -4,6 +4,7 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
@@ -52,8 +53,11 @@ public class OverlayService extends VpnService {
     private TextView fab;
     private TextView info;
     private TextView lagBtn;
+    private TextView blocBtn;
     private TextView aimBtn;
     private TextView dodgeBtn;
+    private TextView cross;
+    private WindowManager.LayoutParams crossLp;
     private WindowManager.LayoutParams lp;
     private ParcelFileDescriptor tun;
     private FileOutputStream tout;
@@ -61,6 +65,7 @@ public class OverlayService extends VpnService {
     private volatile boolean up = false;
     private volatile boolean hold = false;
     private volatile boolean blasting = false;
+    private volatile boolean manual = false;
     private volatile int mode = 0;
     private volatile InetSocketAddress tgt;
     private volatile String targetKey = null;
@@ -73,11 +78,11 @@ public class OverlayService extends VpnService {
     private volatile long dropped = 0;
     private volatile long lastReply = 0;
     private static final String[] NAMES = {"SOFT", "MED", "HARD"};
-    private static final int[] PER = {20, 40, 60};
-    private static final int[] BLOCK = {3000, 5000, 7000};
+    private static final int[] PER = {40, 80, 120};
+    private static final int[] BLOCK = {4000, 6000, 8000};
     private static final int[] OPEN = {400, 400, 500};
     private static final int[] MAXSZ = {300, 500, 600};
-    private static final int[] THREADS = {3, 6, 8};
+    private static final int[] THREADS = {4, 8, 12};
 
     static class Flow {
         Socket s;
@@ -111,7 +116,7 @@ public class OverlayService extends VpnService {
             nm.createNotificationChannel(new NotificationChannel("lag", "HytsoLagger", NotificationManager.IMPORTANCE_LOW));
             Notification n = new Notification.Builder(this, "lag")
                     .setContentTitle("HytsoLagger")
-                    .setContentText("Blackout in discesa")
+                    .setContentText("Taglio totale lungo")
                     .setSmallIcon(android.R.drawable.sym_def_app_icon)
                     .build();
             try { startForeground(1, n); } catch (Exception e) { }
@@ -128,6 +133,7 @@ public class OverlayService extends VpnService {
         blasting = false;
         try { if (tout != null) tout.close(); } catch (Exception e) { }
         try { if (tun != null) tun.close(); } catch (Exception e) { }
+        try { if (cross != null && cross.getParent() != null) wm.removeView(cross); } catch (Exception e) { }
         try { if (wm != null && box != null && box.getParent() != null) wm.removeView(box); } catch (Exception e) { }
         super.onDestroy();
     }
@@ -185,10 +191,8 @@ public class OverlayService extends VpnService {
         return v;
     }
 
-    private void fire(String key) {
-        long now = System.currentTimeMillis();
-        if (!auto() || running) return;
-        if (now - lastStop < 800L) return;
+    private void startFlood(String key) {
+        if (running) return;
         InetSocketAddress a = parse(key);
         if (a == null) return;
         tgt = a;
@@ -196,10 +200,35 @@ public class OverlayService extends VpnService {
         cur = peers.get(key);
         sample = null;
         running = true;
-        started = now;
-        lastReply = now;
+        started = System.currentTimeMillis();
+        lastReply = started;
         ui();
         new Thread(this::flood).start();
+    }
+
+    private void fire(String key) {
+        if (!auto() || manual) return;
+        if (System.currentTimeMillis() - lastStop < 800L) return;
+        startFlood(key);
+    }
+
+    private void toggleBlocco() {
+        manual = !manual;
+        if (manual) {
+            String t = best();
+            if (t != null) startFlood(t);
+            if (!running) {
+                running = true;
+                started = System.currentTimeMillis();
+                new Thread(this::flood).start();
+            }
+        } else {
+            hold = false;
+            flush();
+            running = false;
+            blasting = false;
+        }
+        ui();
     }
 
     private void watch() {
@@ -207,6 +236,10 @@ public class OverlayService extends VpnService {
         while (up) {
             try { Thread.sleep(60); } catch (Exception e) { break; }
             long now = System.currentTimeMillis();
+            if (manual) {
+                lo = 0;
+                continue;
+            }
             if (!running) {
                 if (auto()) {
                     String t = best();
@@ -219,6 +252,7 @@ public class OverlayService extends VpnService {
                 running = false;
                 hold = false;
                 blasting = false;
+                flush();
                 ui();
                 continue;
             }
@@ -231,6 +265,7 @@ public class OverlayService extends VpnService {
                 hold = false;
                 blasting = false;
                 lastStop = now;
+                flush();
                 ui();
             }
         }
@@ -273,6 +308,13 @@ public class OverlayService extends VpnService {
             }
         }
         byte[] data = Arrays.copyOfRange(b, ihl + 8, len);
+        if (hold) {
+            synchronized (qlock) {
+                if (queue.size() >= 1500) queue.poll();
+                queue.offer(new Object[]{sip, sp, dip, dp, data});
+            }
+            return;
+        }
         DatagramSocket ds = sock(key);
         if (ds == null) return;
         try {
@@ -455,6 +497,25 @@ public class OverlayService extends VpnService {
         } catch (Exception e) { }
     }
 
+    private void flush() {
+        int n = 0;
+        while (n < 1600) {
+            n++;
+            Object[] e;
+            synchronized (qlock) { e = queue.poll(); }
+            if (e == null) break;
+            String dip = (String) e[2];
+            int dp = ((Integer) e[3]).intValue();
+            byte[] data = (byte[]) e[4];
+            DatagramSocket ds = socks.get(dip + ":" + dp);
+            if (ds == null) continue;
+            try {
+                ds.send(new DatagramPacket(data, data.length, InetAddress.getByName(dip), dp));
+            } catch (Exception x) { }
+        }
+        synchronized (qlock) { queue.clear(); }
+    }
+
     private void flood() {
         final int th = THREADS[level()];
         Thread[] ts = new Thread[th];
@@ -492,9 +553,14 @@ public class OverlayService extends VpnService {
         while (running) {
             hold = true;
             blasting = true;
+            if (manual) {
+                sleep(200);
+                continue;
+            }
             sleep(BLOCK[lv]);
             blasting = false;
             hold = false;
+            flush();
             sleep(OPEN[lv]);
         }
         hold = false;
@@ -621,6 +687,58 @@ public class OverlayService extends VpnService {
         return v;
     }
 
+    private void calibra() {
+        if (cross != null) {
+            try { wm.removeView(cross); } catch (Exception e) { }
+            cross = null;
+        }
+        final SharedPreferences p = getSharedPreferences("cal", 0);
+        cross = new TextView(this);
+        cross.setText("+");
+        cross.setTextColor(Color.RED);
+        cross.setTextSize(30f);
+        cross.setGravity(Gravity.CENTER);
+        cross.setBackground(round("#66000000"));
+        crossLp = new WindowManager.LayoutParams(120, 120,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+        crossLp.gravity = Gravity.TOP | Gravity.START;
+        int sx = (int) p.getFloat("ax", 0f);
+        int sy = (int) p.getFloat("ay", 0f);
+        if (sx <= 0) sx = 900;
+        if (sy <= 0) sy = 500;
+        crossLp.x = sx - 60;
+        crossLp.y = sy - 60;
+        cross.setOnTouchListener(new View.OnTouchListener() {
+            float dx;
+            float dy;
+            @Override public boolean onTouch(View v, MotionEvent e) {
+                int act = e.getActionMasked();
+                if (act == MotionEvent.ACTION_DOWN) {
+                    dx = crossLp.x - e.getRawX();
+                    dy = crossLp.y - e.getRawY();
+                    return true;
+                }
+                if (act == MotionEvent.ACTION_MOVE) {
+                    crossLp.x = (int) (e.getRawX() + dx);
+                    crossLp.y = (int) (e.getRawY() + dy);
+                    try { wm.updateViewLayout(cross, crossLp); } catch (Exception ex) { }
+                    return true;
+                }
+                if (act == MotionEvent.ACTION_UP) {
+                    p.edit().putFloat("ax", crossLp.x + 60f).putFloat("ay", crossLp.y + 60f).commit();
+                    try { wm.removeView(cross); } catch (Exception ex) { }
+                    cross = null;
+                    info("Attacco calibrato");
+                    return true;
+                }
+                return false;
+            }
+        });
+        wm.addView(cross, crossLp);
+        info("Trascina il + sul pulsante ATTACCO e rilascia");
+    }
+
     private void show() {
         if (!Settings.canDrawOverlays(this)) return;
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
@@ -643,6 +761,14 @@ public class OverlayService extends VpnService {
         });
         panel.addView(lagBtn);
 
+        blocBtn = btn("BLOCCO: OFF");
+        blocBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                toggleBlocco();
+            }
+        });
+        panel.addView(blocBtn);
+
         aimBtn = btn("AIM: OFF");
         aimBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -662,6 +788,14 @@ public class OverlayService extends VpnService {
             }
         });
         panel.addView(dodgeBtn);
+
+        TextView calBtn = btn("CALIBRA ATTACCO");
+        calBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                calibra();
+            }
+        });
+        panel.addView(calBtn);
 
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(230, LinearLayout.LayoutParams.WRAP_CONTENT);
         plp.bottomMargin = 10;
@@ -741,7 +875,10 @@ public class OverlayService extends VpnService {
                 if (fab == null || info == null) return;
                 String label;
                 String color;
-                if (!auto()) {
+                if (manual) {
+                    label = "BLOCCO";
+                    color = "#C62828";
+                } else if (!auto()) {
                     label = NAMES[level()];
                     color = "#616161";
                 } else if (running && hold) {
@@ -756,6 +893,13 @@ public class OverlayService extends VpnService {
                 }
                 fab.setText(label);
                 fab.setBackground(round(color));
+                if (manual) {
+                    blocBtn.setText("BLOCCO: ON");
+                    blocBtn.setBackground(round("#C62828"));
+                } else {
+                    blocBtn.setText("BLOCCO: OFF");
+                    blocBtn.setBackground(round("#424242"));
+                }
                 if (mode == 0) {
                     lagBtn.setText("LAG: AUTO");
                     lagBtn.setBackground(round("#2E7D32"));
