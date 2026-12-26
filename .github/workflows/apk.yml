@@ -13,7 +13,8 @@ jobs:
       - name: build
         run: |
           /tmp/gradle-8.7/bin/gradle assembleDebug --no-daemon --stacktrace > /tmp/g.log 2>&1 || true
-          tail -n 30 /tmp/g.log | while IFS= read -r l; do echo "::warning title=g::$l"; done
+          head -n 25 /tmp/g.log | while IFS= read -r l; do echo "::warning title=H::$l"; done
+          tail -n 15 /tmp/g.log | while IFS= read -r l; do echo "::warning title=T::$l"; done
       - uses: actions/upload-artifact@v4
         with:
           name: BrawlLagger-apk
