@@ -23,6 +23,8 @@ import android.widget.TextView;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.PrintWriter;
+import java.io.StringWriter;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
@@ -69,6 +71,11 @@ public class OverlayService extends VpnService {
     @Override public IBinder onBind(Intent i) { return null; }
 
     @Override public int onStartCommand(Intent i, int f, int s) {
+        Thread.setDefaultUncaughtExceptionHandler((th, e) -> {
+            try { getSharedPreferences("crash", 0).edit().putString("last", trace(e)).commit(); } catch (Throwable x) { }
+            android.os.Process.killProcess(android.os.Process.myPid());
+            System.exit(10);
+        });
         try {
             NotificationManager nm = getSystemService(NotificationManager.class);
             nm.createNotificationChannel(new NotificationChannel("lag", "Lagger", NotificationManager.IMPORTANCE_LOW));
@@ -80,7 +87,7 @@ public class OverlayService extends VpnService {
             try { startForeground(1, n); } catch (Exception e) { }
         } catch (Throwable t) { }
         try { show(); } catch (Throwable t) { }
-        try { startTun(); } catch (Throwable t) { info("VPN KO"); }
+        try { startTun(); } catch (Throwable t) { }
         return START_STICKY;
     }
 
@@ -91,6 +98,12 @@ public class OverlayService extends VpnService {
         try { if (tun != null) tun.close(); } catch (Exception e) { }
         try { if (wm != null && fab != null && fab.getParent() != null) wm.removeView((View) fab.getParent()); } catch (Exception e) { }
         super.onDestroy();
+    }
+
+    private static String trace(Throwable t) {
+        StringWriter sw = new StringWriter();
+        t.printStackTrace(new PrintWriter(sw));
+        return sw.toString();
     }
 
     private void startTun() {
@@ -115,7 +128,9 @@ public class OverlayService extends VpnService {
                 while (up) {
                     try { Thread.sleep(1000); } catch (Exception e) { break; }
                     for (Map.Entry<String, Integer> e : hits.entrySet()) {
-                        int v = e.getValue() / 2;
+                        Integer cur = e.getValue();
+                        if (cur == null) continue;
+                        int v = cur / 2;
                         if (v < 2) hits.remove(e.getKey());
                         else e.setValue(v);
                     }
@@ -131,13 +146,19 @@ public class OverlayService extends VpnService {
         } catch (Throwable t) { info("VPN KO"); }
     }
 
+    private int cnt(String key) {
+        if (key == null) return 0;
+        Integer v = hits.get(key);
+        return v == null ? 0 : v;
+    }
+
     private void watch() {
         int hi = 0, lo = 0;
         long started = 0;
         while (up) {
             try { Thread.sleep(250); } catch (Exception e) { break; }
             String t = best();
-            int c = t == null ? 0 : hits.get(t);
+            int c = cnt(t);
             if (!auto) {
                 hi = 0;
                 lo = 0;
@@ -176,8 +197,10 @@ public class OverlayService extends VpnService {
             int ihl = (buf[0] & 0xF) * 4;
             int proto = buf[9];
             uPkts++;
-            if (proto == 17) udp(buf, len, ihl);
-            else if (proto == 6) tcp(buf, len, ihl);
+            try {
+                if (proto == 17) udp(buf, len, ihl);
+                else if (proto == 6) tcp(buf, len, ihl);
+            } catch (Throwable t) { }
         }
     }
 
@@ -219,7 +242,7 @@ public class OverlayService extends VpnService {
             try { ds.receive(p); } catch (Exception e) { return; }
             rPkts++;
             lastReply = System.currentTimeMillis();
-            udpReply(sip, sp, gip, gp, Arrays.copyOf(r, p.getLength()));
+            try { udpReply(sip, sp, gip, gp, Arrays.copyOf(r, p.getLength())); } catch (Throwable t) { }
         }
     }
 
@@ -243,7 +266,7 @@ public class OverlayService extends VpnService {
         pkt[24] = (byte) ((ul >> 8) & 0xFF);
         pkt[25] = (byte) (ul & 0xFF);
         System.arraycopy(data, 0, pkt, 28, data.length);
-        int uc = csumPseudo(pkt, 28, ul, sip, dip, 17);
+        int uc = csumPseudo(pkt, 20, ul, sip, dip, 17);
         pkt[26] = (byte) ((uc >> 8) & 0xFF);
         pkt[27] = (byte) (uc & 0xFF);
         write(pkt);
@@ -416,7 +439,8 @@ public class OverlayService extends VpnService {
         String b = null;
         int m = 3;
         for (Map.Entry<String, Integer> e : hits.entrySet()) {
-            if (e.getValue() > m) { m = e.getValue(); b = e.getKey(); }
+            Integer v = e.getValue();
+            if (v != null && v > m) { m = v; b = e.getKey(); }
         }
         return b;
     }
@@ -507,20 +531,22 @@ public class OverlayService extends VpnService {
 
     private void ui() {
         main.post(() -> {
-            if (fab == null || info == null) return;
-            fab.setText(!auto ? "OFF" : (running ? "LAG" : "AUTO"));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(Color.parseColor(!auto ? "#616161" : (running ? "#C62828" : "#8E24AA")));
-            bg.setCornerRadius(90f);
-            bg.setStroke(6, Color.WHITE);
-            fab.setBackground(bg);
-            String t = best();
-            info.setText(NAMES[level] + " · " + (t == null ? "attesa partita" : t) + "\nU" + uPkts + " R" + rPkts);
+            try {
+                if (fab == null || info == null) return;
+                fab.setText(!auto ? "OFF" : (running ? "LAG" : "AUTO"));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setColor(Color.parseColor(!auto ? "#616161" : (running ? "#C62828" : "#8E24AA")));
+                bg.setCornerRadius(90f);
+                bg.setStroke(6, Color.WHITE);
+                fab.setBackground(bg);
+                String t = best();
+                info.setText(NAMES[level] + " · " + (t == null ? "attesa partita" : t) + "\nU" + uPkts + " R" + rPkts);
+            } catch (Throwable t) { }
         });
     }
 
     private void info(String s) {
-        main.post(() -> { if (info != null) info.setText(s); });
+        main.post(() -> { try { if (info != null) info.setText(s); } catch (Throwable t) { } });
     }
 
     private static int u16(byte[] b, int o) { return ((b[o] & 0xFF) << 8) | (b[o + 1] & 0xFF); }
