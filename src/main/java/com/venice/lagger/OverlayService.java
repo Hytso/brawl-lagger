@@ -95,7 +95,6 @@ public class OverlayService extends VpnService {
                 }
             }
         } catch (Exception e) { }
-        label("PROT KO");
         return false;
     }
 
@@ -108,6 +107,7 @@ public class OverlayService extends VpnService {
             b.addRoute("0.0.0.0", 0);
             b.addDnsServer("1.1.1.1");
             b.addDnsServer("8.8.8.8");
+            b.addDisallowedApplication(getPackageName());
             b.setMtu(1500);
             b.setBlocking(true);
             tun = b.establish();
