@@ -617,6 +617,13 @@ public class OverlayService extends VpnService {
         return b;
     }
 
+    private GradientDrawable round(String color) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(Color.parseColor(color));
+        g.setCornerRadius(16f);
+        return g;
+    }
+
     private TextView btn(String label) {
         TextView v = new TextView(this);
         v.setText(label);
@@ -626,13 +633,6 @@ public class OverlayService extends VpnService {
         v.setPadding(14, 8, 14, 8);
         v.setBackground(round("#424242"));
         return v;
-    }
-
-    private GradientDrawable round(String color) {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(Color.parseColor(color));
-        g.setCornerRadius(16f);
-        return g;
     }
 
     private void show() {
@@ -649,25 +649,31 @@ public class OverlayService extends VpnService {
         panel.setVisibility(View.GONE);
 
         lagBtn = btn("LAG: AUTO");
-        lagBtn.setOnClickListener(v -> {
-            mode = (mode + 1) % 4;
-            ui();
+        lagBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                mode = (mode + 1) % 4;
+                ui();
+            }
         });
         panel.addView(lagBtn);
 
         aimBtn = btn("AIM: OFF");
-        aimBtn.setOnClickListener(v -> {
-            if (AutoService.inst == null) { info("Attiva accessibilita"); return; }
-            AutoService.inst.aim = !AutoService.inst.aim;
-            ui();
+        aimBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (AutoService.inst == null) { info("Attiva accessibilita"); return; }
+                AutoService.inst.aim = !AutoService.inst.aim;
+                ui();
+            }
         });
         panel.addView(aimBtn);
 
         dodgeBtn = btn("DODGE: OFF");
-        dodgeBtn.setOnClickListener(v -> {
-            if (AutoService.inst == null) { info("Attiva accessibilita"); return; }
-            AutoService.inst.dodge = !AutoService.inst.dodge;
-            ui();
+        dodgeBtn.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                if (AutoService.inst == null) { info("Attiva accessibilita"); return; }
+                AutoService.inst.dodge = !AutoService.inst.dodge;
+                ui();
+            }
         });
         panel.addView(dodgeBtn);
 
