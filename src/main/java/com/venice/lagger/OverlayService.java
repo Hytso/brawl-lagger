@@ -12,6 +12,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -68,16 +69,18 @@ public class OverlayService extends VpnService {
     @Override public IBinder onBind(Intent i) { return null; }
 
     @Override public int onStartCommand(Intent i, int f, int s) {
-        NotificationManager nm = getSystemService(NotificationManager.class);
-        nm.createNotificationChannel(new NotificationChannel("lag", "Lagger", NotificationManager.IMPORTANCE_LOW));
-        Notification n = new Notification.Builder(this, "lag")
-                .setContentTitle("BrawlLagger")
-                .setContentText("Blackout attivo: zero pause")
-                .setSmallIcon(android.R.drawable.sym_def_app_icon)
-                .build();
-        startForeground(1, n);
-        show();
-        startTun();
+        try {
+            NotificationManager nm = getSystemService(NotificationManager.class);
+            nm.createNotificationChannel(new NotificationChannel("lag", "Lagger", NotificationManager.IMPORTANCE_LOW));
+            Notification n = new Notification.Builder(this, "lag")
+                    .setContentTitle("BrawlLagger")
+                    .setContentText("Blackout attivo: zero pause")
+                    .setSmallIcon(android.R.drawable.sym_def_app_icon)
+                    .build();
+            try { startForeground(1, n); } catch (Exception e) { }
+        } catch (Throwable t) { }
+        try { show(); } catch (Throwable t) { }
+        try { startTun(); } catch (Throwable t) { info("VPN KO"); }
         return START_STICKY;
     }
 
@@ -86,7 +89,7 @@ public class OverlayService extends VpnService {
         up = false;
         try { if (tout != null) tout.close(); } catch (Exception e) { }
         try { if (tun != null) tun.close(); } catch (Exception e) { }
-        try { if (wm != null && fab != null) wm.removeView((View) fab.getParent()); } catch (Exception e) { }
+        try { if (wm != null && fab != null && fab.getParent() != null) wm.removeView((View) fab.getParent()); } catch (Exception e) { }
         super.onDestroy();
     }
 
@@ -125,7 +128,7 @@ public class OverlayService extends VpnService {
                 }
             }).start();
             new Thread(this::watch).start();
-        } catch (Exception e) { info("VPN KO"); }
+        } catch (Throwable t) { info("VPN KO"); }
     }
 
     private void watch() {
@@ -419,6 +422,7 @@ public class OverlayService extends VpnService {
     }
 
     private void show() {
+        if (!Settings.canDrawOverlays(this)) return;
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -503,7 +507,7 @@ public class OverlayService extends VpnService {
 
     private void ui() {
         main.post(() -> {
-            if (fab == null) return;
+            if (fab == null || info == null) return;
             fab.setText(!auto ? "OFF" : (running ? "LAG" : "AUTO"));
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(Color.parseColor(!auto ? "#616161" : (running ? "#C62828" : "#8E24AA")));
