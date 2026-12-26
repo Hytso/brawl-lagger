@@ -28,6 +28,7 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.net.SocketAddress;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Random;
@@ -382,7 +383,7 @@ public class OverlayService extends VpnService {
                 s = null;
                 if (session && gamePort > 0) {
                     try {
-                        DatagramSocket ds = new DatagramSocket(null);
+                        DatagramSocket ds = new DatagramSocket((SocketAddress) null);
                         ds.setReuseAddress(true);
                         ds.bind(new InetSocketAddress(gamePort));
                         protect(ds);
