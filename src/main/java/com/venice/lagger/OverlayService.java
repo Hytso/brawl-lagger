@@ -58,6 +58,7 @@ public class OverlayService extends VpnService {
     private volatile String tKey = null;
     private volatile byte[] tIp = null;
     private volatile int tPort = 0;
+    private volatile long tSet = 0;
     private volatile int gamePort = 0;
     private volatile byte[] realPkt = null;
     private volatile int state = 0;
@@ -72,8 +73,8 @@ public class OverlayService extends VpnService {
     }
 
     static class Tcp {
-        Socket s;
-        OutputStream out;
+        volatile Socket s;
+        volatile OutputStream out;
         volatile int ourSeq;
         volatile int theirSeq;
     }
@@ -113,7 +114,7 @@ public class OverlayService extends VpnService {
         b.addRoute("0.0.0.0", 0);
         b.addDnsServer("1.1.1.1");
         b.addDnsServer("8.8.8.8");
-        b.setMtu(1500);
+        b.setMtu(1400);
         try { b.addDisallowedApplication(getPackageName()); } catch (Exception e) {}
         try { tun = b.establish(); } catch (Exception e) { return; }
         if (tun == null) return;
@@ -134,7 +135,7 @@ public class OverlayService extends VpnService {
         try { if (tun != null) tun.close(); } catch (Exception e) {}
         for (UdpF u : socks.values()) { try { u.s.close(); } catch (Exception e) {} }
         socks.clear();
-        for (Tcp t : tcps.values()) { try { t.s.close(); } catch (Exception e) {} }
+        for (Tcp t : tcps.values()) { try { if (t.s != null) t.s.close(); } catch (Exception e) {} }
         tcps.clear();
         tun = null; tin = null; tout = null;
     }
@@ -236,34 +237,41 @@ public class OverlayService extends VpnService {
 
         if (t == null) {
             if ((flags & 0x02) == 0) return;
-            try {
-                Socket s = new Socket();
-                protect(s);
-                s.connect(new InetSocketAddress(InetAddress.getByAddress(dipb), dport), 6000);
-                final Tcp nt = new Tcp();
-                nt.s = s;
-                nt.out = s.getOutputStream();
-                nt.ourSeq = rnd.nextInt(100000) + 1000;
-                nt.theirSeq = seq + 1;
-                tcps.put(k, nt);
-                write(mk(6, dipb, dport, VPN_B, sport, 0x12, nt.ourSeq, nt.theirSeq, null, 0, 0));
-                nt.ourSeq++;
-                new Thread(() -> tcpRead(k, nt, dipb, dport, sport)).start();
-            } catch (Exception e) {
-                write(mk(6, dipb, dport, VPN_B, sport, 0x14, seq, 0, null, 0, 0));
-            }
+            final Tcp nt = new Tcp();
+            nt.ourSeq = rnd.nextInt(100000) + 1000;
+            nt.theirSeq = seq + 1;
+            tcps.put(k, nt);
+            new Thread(() -> connect(k, nt, dipb, dport, sport)).start();
             return;
         }
+
+        if (t.s == null) return;
 
         if ((flags & 0x04) != 0 || (flags & 0x01) != 0) {
             tcps.remove(k);
             try { t.s.close(); } catch (Exception e) {}
             return;
         }
-        if (dlen > 0) {
+        if (dlen > 0 && t.out != null) {
             try { t.out.write(buf, doff, dlen); } catch (Exception e) {}
             t.theirSeq = seq + dlen;
             write(mk(6, dipb, dport, VPN_B, sport, 0x10, t.ourSeq, t.theirSeq, null, 0, 0));
+        }
+    }
+
+    private void connect(String k, Tcp t, byte[] dipb, int dport, int sport) {
+        try {
+            Socket s = new Socket();
+            protect(s);
+            s.connect(new InetSocketAddress(InetAddress.getByAddress(dipb), dport), 5000);
+            t.out = s.getOutputStream();
+            t.s = s;
+            write(mk(6, dipb, dport, VPN_B, sport, 0x12, t.ourSeq, t.theirSeq, null, 0, 0));
+            t.ourSeq++;
+            new Thread(() -> tcpRead(k, t, dipb, dport, sport)).start();
+        } catch (Exception e) {
+            tcps.remove(k);
+            write(mk(6, dipb, dport, VPN_B, sport, 0x14, t.ourSeq, t.theirSeq, null, 0, 0));
         }
     }
 
@@ -279,7 +287,7 @@ public class OverlayService extends VpnService {
             }
         } catch (Exception e) {}
         tcps.remove(k);
-        try { t.s.close(); } catch (Exception e) {}
+        try { if (t.s != null) t.s.close(); } catch (Exception e) {}
         write(mk(6, dipb, dport, VPN_B, sport, 0x11, t.ourSeq, t.theirSeq, null, 0, 0));
     }
 
@@ -303,6 +311,7 @@ public class OverlayService extends VpnService {
                     String[] pr = best.split(":");
                     tIp = ip2b(pr[0]);
                     tPort = Integer.parseInt(pr[1]);
+                    tSet = System.currentTimeMillis();
                     gamePort = 0;
                     realPkt = null;
                 }
@@ -351,11 +360,15 @@ public class OverlayService extends VpnService {
 
     private void rhythm() {
         while (lag) {
-            if (tIp == null) { hold = false; sleep(200); continue; }
+            if (tIp == null || System.currentTimeMillis() - tSet < 4000) {
+                hold = false;
+                sleep(200);
+                continue;
+            }
             hold = true;
-            sleep(1600);
+            sleep(1300);
             hold = false;
-            sleep(600);
+            sleep(800);
         }
         hold = false;
     }
