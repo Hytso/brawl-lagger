@@ -5,6 +5,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
       - name: gradle
         run: |
           curl -sL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/g.zip
@@ -12,9 +16,8 @@ jobs:
           /tmp/gradle-8.7/bin/gradle --version | head -3
       - name: build
         run: |
-          /tmp/gradle-8.7/bin/gradle assembleDebug --no-daemon --stacktrace > /tmp/g.log 2>&1 || true
-          head -n 25 /tmp/g.log | while IFS= read -r l; do echo "::warning title=H::$l"; done
-          tail -n 15 /tmp/g.log | while IFS= read -r l; do echo "::warning title=T::$l"; done
+          /tmp/gradle-8.7/bin/gradle assembleDebug --no-daemon > /tmp/g.log 2>&1 || true
+          grep -n -A4 "What went wrong" /tmp/g.log | head -30 | while IFS= read -r l; do echo "::warning title=H::$l"; done
       - uses: actions/upload-artifact@v4
         with:
           name: BrawlLagger-apk
