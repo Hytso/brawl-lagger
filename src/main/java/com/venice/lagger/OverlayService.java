@@ -43,6 +43,7 @@ public class OverlayService extends VpnService {
     private volatile boolean up = false;
     private volatile long lastSeen = 0;
     private volatile int seen = 0;
+    private volatile int got = 0;
     private String ip;
     private int port;
     private int level = 0;
@@ -100,7 +101,8 @@ public class OverlayService extends VpnService {
             if (len < 28) continue;
             if (((buf[0] >> 4) & 0xF) != 4) continue;
             int ihl = (buf[0] & 0xF) * 4;
-            if (++seen % 10 == 0) label("PKT " + seen);
+            seen++;
+            if (seen % 5 == 0) label("U" + seen + " R" + got);
             int proto = buf[9];
             if (proto == 17) udp(buf, len, ihl);
             else if (proto == 6) tcp(buf, len, ihl);
@@ -122,7 +124,7 @@ public class OverlayService extends VpnService {
         if (ds == null) {
             try {
                 DatagramSocket n = new DatagramSocket();
-                protect(n);
+                if (!protect(n)) { label("PROT KO"); }
                 socks.put(key, n);
                 ds = n;
                 final DatagramSocket fs = n;
@@ -141,6 +143,8 @@ public class OverlayService extends VpnService {
         DatagramPacket p = new DatagramPacket(r, r.length);
         while (up) {
             try { ds.receive(p); } catch (Exception e) { return; }
+            got++;
+            label("U" + seen + " R" + got);
             udpReply(sip, sp, gip, gp, Arrays.copyOf(r, p.getLength()));
         }
     }
@@ -168,7 +172,7 @@ public class OverlayService extends VpnService {
             new Thread(() -> {
                 try {
                     Socket s = new Socket();
-                    protect(s);
+                    if (!protect(s)) { label("PROT KO"); }
                     s.connect(new InetSocketAddress(c, p2), 6000);
                     nf.s = s;
                     writeTcp(c, p2, a, p1, nf.seq, nf.ack, 0x12, null);
@@ -177,6 +181,7 @@ public class OverlayService extends VpnService {
                     byte[] r = new byte[16384];
                     int n;
                     while ((n = is.read(r)) > 0) {
+                        got++;
                         writeTcp(c, p2, a, p1, nf.seq, nf.ack, 0x18, Arrays.copyOf(r, n));
                         nf.seq += n;
                     }
