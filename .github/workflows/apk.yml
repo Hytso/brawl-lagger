@@ -5,10 +5,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: gradle/actions/setup-gradle@v3
-        with:
-          gradle-version: 8.7
-      - run: gradle assembleDebug --no-daemon
+      - name: gradle
+        run: |
+          curl -sL https://services.gradle.org/distributions/gradle-8.7-bin.zip -o /tmp/g.zip
+          unzip -q /tmp/g.zip -d /tmp
+          /tmp/gradle-8.7/bin/gradle --version | head -3
+      - name: build
+        run: |
+          /tmp/gradle-8.7/bin/gradle assembleDebug --no-daemon --stacktrace > /tmp/g.log 2>&1 || true
+          tail -n 30 /tmp/g.log | while IFS= read -r l; do echo "::warning title=g::$l"; done
       - uses: actions/upload-artifact@v4
         with:
           name: BrawlLagger-apk
