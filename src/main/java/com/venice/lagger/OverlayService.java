@@ -22,6 +22,9 @@ import java.io.FileReader;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
+import java.util.Arrays;
+import java.util.HashSet;
+import java.util.Set;
 
 public class OverlayService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -36,6 +39,8 @@ public class OverlayService extends Service {
     private static final int[] PPS = {1000, 2500, 5000};
     private static final int ON_MS = 250;
     private static final int OFF_MS = 750;
+    private static final Set<Integer> SKIP =
+            new HashSet<>(Arrays.asList(53, 80, 443, 123, 1900, 5353, 67, 68, 546, 547));
 
     @Override public IBinder onBind(Intent i) { return null; }
 
@@ -157,27 +162,58 @@ public class OverlayService extends Service {
         }
     }
 
+    private static String v4(String h) {
+        return Integer.parseInt(h.substring(6, 8), 16) + "."
+                + Integer.parseInt(h.substring(4, 6), 16) + "."
+                + Integer.parseInt(h.substring(2, 4), 16) + "."
+                + Integer.parseInt(h.substring(0, 2), 16);
+    }
+
+    private static String v6(String h) {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 32; i += 4) {
+            if (sb.length() > 0) sb.append(':');
+            sb.append(h, i, i + 4);
+        }
+        return sb.toString();
+    }
+
     private boolean find() {
         ip = null;
-        try (BufferedReader r = new BufferedReader(new FileReader("/proc/net/udp"))) {
-            r.readLine();
-            String line;
-            while ((line = r.readLine()) != null) {
-                String[] f = line.trim().split("\\s+");
-                if (f.length < 3) continue;
-                String[] rem = f[2].split(":");
-                if (rem.length != 2) continue;
-                int pt = Integer.parseInt(rem[1], 16);
-                if (pt != 9339) continue;
-                String h = rem[0];
-                ip = Integer.parseInt(h.substring(6, 8), 16) + "."
-                        + Integer.parseInt(h.substring(4, 6), 16) + "."
-                        + Integer.parseInt(h.substring(2, 4), 16) + "."
-                        + Integer.parseInt(h.substring(0, 2), 16);
-                port = pt;
-                return true;
-            }
-        } catch (Exception e) { }
+        String candIp = null;
+        int candPort = 0;
+        for (String f : new String[]{"/proc/net/udp", "/proc/net/udp6"}) {
+            try (BufferedReader r = new BufferedReader(new FileReader(f))) {
+                r.readLine();
+                String line;
+                while ((line = r.readLine()) != null) {
+                    String[] c = line.trim().split("\\s+");
+                    if (c.length < 3) continue;
+                    String[] rem = c[2].split(":");
+                    if (rem.length != 2) continue;
+                    int pt = Integer.parseInt(rem[1], 16);
+                    if (pt == 0 || SKIP.contains(pt)) continue;
+                    String a = rem[0];
+                    if (a.length() == 8) {
+                        String s = v4(a);
+                        if (s.startsWith("127.")) continue;
+                        if (pt == 9339) { ip = s; port = pt; return true; }
+                        if (candIp == null) { candIp = s; candPort = pt; }
+                    } else if (a.length() == 32) {
+                        if (a.startsWith("0000000000000000FFFF0000")) {
+                            String s = v4(a.substring(24, 32));
+                            if (pt == 9339) { ip = s; port = pt; return true; }
+                            if (candIp == null) { candIp = s; candPort = pt; }
+                        } else {
+                            String s = v6(a);
+                            if (pt == 9339) { ip = s; port = pt; return true; }
+                            if (candIp == null) { candIp = s; candPort = pt; }
+                        }
+                    }
+                }
+            } catch (Exception e) { }
+        }
+        if (candIp != null) { ip = candIp; port = candPort; return true; }
         return false;
     }
 
