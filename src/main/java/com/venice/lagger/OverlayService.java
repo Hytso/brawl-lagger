@@ -65,6 +65,7 @@ public class OverlayService extends VpnService {
     private volatile InetSocketAddress tgt;
     private volatile String targetKey = null;
     private volatile Peer cur = null;
+    private volatile byte[] sample = null;
     private volatile long lastStop = 0;
     private volatile long started = 0;
     private volatile long uPkts = 0;
@@ -73,8 +74,8 @@ public class OverlayService extends VpnService {
     private volatile long lastReply = 0;
     private static final String[] NAMES = {"SOFT", "MED", "HARD"};
     private static final int[] PER = {20, 40, 60};
-    private static final int[] BLOCK = {1200, 1800, 2500};
-    private static final int[] OPEN = {400, 400, 400};
+    private static final int[] BLOCK = {3000, 5000, 7000};
+    private static final int[] OPEN = {400, 400, 500};
     private static final int[] MAXSZ = {300, 500, 600};
     private static final int[] THREADS = {3, 6, 8};
 
@@ -110,7 +111,7 @@ public class OverlayService extends VpnService {
             nm.createNotificationChannel(new NotificationChannel("lag", "HytsoLagger", NotificationManager.IMPORTANCE_LOW));
             Notification n = new Notification.Builder(this, "lag")
                     .setContentTitle("HytsoLagger")
-                    .setContentText("Blackout bidirezionale")
+                    .setContentText("Blackout in discesa")
                     .setSmallIcon(android.R.drawable.sym_def_app_icon)
                     .build();
             try { startForeground(1, n); } catch (Exception e) { }
@@ -193,6 +194,7 @@ public class OverlayService extends VpnService {
         tgt = a;
         targetKey = key;
         cur = peers.get(key);
+        sample = null;
         running = true;
         started = now;
         lastReply = now;
@@ -266,15 +268,11 @@ public class OverlayService extends VpnService {
                 fire(key);
             }
             hits.merge(key, 1, Integer::sum);
+            if (pl > 12 && pl <= 200 && key.equals(targetKey)) {
+                sample = Arrays.copyOfRange(b, ihl + 8, len);
+            }
         }
         byte[] data = Arrays.copyOfRange(b, ihl + 8, len);
-        if (hold && key.equals(targetKey)) {
-            synchronized (qlock) {
-                if (queue.size() >= 1200) queue.poll();
-                queue.offer(new Object[]{sip, sp, dip, dp, data});
-            }
-            return;
-        }
         DatagramSocket ds = sock(key);
         if (ds == null) return;
         try {
@@ -475,6 +473,7 @@ public class OverlayService extends VpnService {
                     tgt = na;
                     targetKey = t;
                     cur = peers.get(t);
+                    sample = null;
                     ui();
                 }
             }
@@ -496,30 +495,10 @@ public class OverlayService extends VpnService {
             sleep(BLOCK[lv]);
             blasting = false;
             hold = false;
-            flush();
             sleep(OPEN[lv]);
         }
         hold = false;
         blasting = false;
-    }
-
-    private void flush() {
-        int n = 0;
-        while (n < 1400) {
-            n++;
-            Object[] e;
-            synchronized (qlock) { e = queue.poll(); }
-            if (e == null) break;
-            String dip = (String) e[2];
-            int dp = ((Integer) e[3]).intValue();
-            byte[] data = (byte[]) e[4];
-            DatagramSocket ds = socks.get(dip + ":" + dp);
-            if (ds == null) continue;
-            try {
-                ds.send(new DatagramPacket(data, data.length, InetAddress.getByName(dip), dp));
-            } catch (Exception x) { }
-        }
-        synchronized (qlock) { queue.clear(); }
     }
 
     private void sleep(long ms) {
@@ -576,12 +555,19 @@ public class OverlayService extends VpnService {
                     }
                     InetAddress addr = a.getAddress();
                     int dport = a.getPort();
+                    byte[] sm = sample;
                     for (int i = 0; i < per; i++) {
                         int sz;
-                        if (rnd.nextInt(100) < 80) sz = 60 + rnd.nextInt(200);
-                        else sz = 260 + rnd.nextInt(Math.max(1, max - 260));
                         int port = 9339;
                         if (i % 3 != 0) port = dport;
+                        if (sm != null) {
+                            sz = sm.length;
+                            System.arraycopy(sm, 0, buf, 0, sz);
+                            if (sz > 10) buf[sz - 1 - rnd.nextInt(6)] = (byte) rnd.nextInt(256);
+                        } else {
+                            if (rnd.nextInt(100) < 80) sz = 60 + rnd.nextInt(200);
+                            else sz = 260 + rnd.nextInt(Math.max(1, max - 260));
+                        }
                         try {
                             ds.send(new DatagramPacket(buf, sz, addr, port));
                             err = 0;
